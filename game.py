@@ -1,61 +1,204 @@
-"""Word guessing rules, separate from the Streamlit screen."""
+"""Vector Voyager rules, separate from the Streamlit screen."""
 
 import random
+import secrets
 
-WORDS = (
-    "apple",
-    "river",
-    "plane",
-    "stone",
-    "light",
-    "bread",
-    "crane",
-    "house",
-)
+from categories import CATEGORIES
 
-MAX_ATTEMPTS = 6
-_LETTERS = set("abcdefghijklmnopqrstuvwxyz")
+MAX_GUESSES = 20
+WIN_BASE = 1000
+GUESS_BONUS = 40
+LOSS_SCALE = 400
+TREND_EPSILON = 0.01
+
+TEMPERATURE_LABELS = {"cold": "Cold", "warm": "Warm", "hot": "Hot"}
+TREND_LABELS = {
+    "warmer": "Getting warmer",
+    "colder": "Colder",
+    "steady": "About the same",
+}
+
+
+def normalize_word(raw):
+    if raw is None:
+        return ""
+    return raw.strip().lower()
+
+
+def calculate_score(status, guess_similarities, guesses_left):
+    """Score a finished game.
+
+    A win is 1000 points plus 40 for each guess still unused.
+    A loss scores 400 times the best player cosine, rounded, and never
+    treats that cosine as a probability. Surrender scores 0.
+    The starting beacon is not a guess and is not part of this score.
+    """
+    if status == "surrendered":
+        return 0
+    if status == "won":
+        return WIN_BASE + guesses_left * GUESS_BONUS
+    if status == "lost":
+        best = max(guess_similarities, default=0.0)
+        return int(round(max(0.0, best) * LOSS_SCALE))
+    raise ValueError(f"Cannot score status {status}.")
+
+
+def _trend(delta):
+    if delta > TREND_EPSILON:
+        return "warmer"
+    if delta < -TREND_EPSILON:
+        return "colder"
+    return "steady"
 
 
 class Game:
-    def __init__(self, word):
-        self.word = word.lower()
-        self.attempts_left = MAX_ATTEMPTS
-        self.guessed = []
+    def __init__(
+        self,
+        category,
+        target,
+        beacon,
+        beacon_similarity,
+        warm_at,
+        hot_at,
+        game_id=None,
+    ):
+        self.category = category
+        self.target = target
+        self.beacon = beacon
+        self.beacon_similarity = float(beacon_similarity)
+        self.warm_at = float(warm_at)
+        self.hot_at = float(hot_at)
+        self.game_id = game_id or secrets.token_hex(8)
+        self.guesses_left = MAX_GUESSES
+        self.history = []
         self.status = "playing"
+        self.score = None
+        self.saved = False
+        self.message = None
 
     @classmethod
-    def new(cls, rng=None, words=WORDS):
+    def new(cls, category, embeddings, rng=None, words=None):
+        if category not in CATEGORIES:
+            raise ValueError(f"Unknown category {category}.")
         chooser = rng if rng is not None else random
-        return cls(chooser.choice(words))
+        source = words if words is not None else CATEGORIES[category]["words"]
+        available = [word for word in source if embeddings.contains(word)]
+        if not available:
+            raise ValueError(f"No embedded words available for {category}.")
+        target = chooser.choice(tuple(available))
+        beacon, beacon_similarity = embeddings.choose_beacon(target, chooser)
+        return cls(
+            category,
+            target,
+            beacon,
+            beacon_similarity,
+            embeddings.warm_at,
+            embeddings.hot_at,
+            game_id=None,
+        )
 
-    def display(self):
-        return " ".join(letter if letter in self.guessed else "_" for letter in self.word)
+    def temperature(self, similarity):
+        if similarity >= self.hot_at:
+            return "hot"
+        if similarity >= self.warm_at:
+            return "warm"
+        return "cold"
 
-    def guess(self, raw):
+    def best_guess(self):
+        if not self.history:
+            return None
+        return max(self.history, key=lambda item: (item["similarity"], -item["number"]))
+
+    def ordered_history(self, view):
+        if view == "chronological":
+            return list(self.history)
+        return sorted(self.history, key=lambda item: (-item["similarity"], item["number"]))
+
+    def guess(self, raw, embeddings):
         if self.status != "playing":
-            return "over", "The game is over."
+            self.message = ("over", "The game is over.")
+            return self.message
 
-        if raw is None or not raw.strip():
-            return "invalid", "Enter a letter."
+        word = normalize_word(raw)
+        if not word or not word.isascii() or not word.isalpha():
+            self.message = ("invalid", "Enter a single English word.")
+            return self.message
+        if not embeddings.contains(word):
+            self.message = ("unsupported", "That word is not in the embedding vocabulary.")
+            return self.message
+        if any(item["word"] == word for item in self.history):
+            self.message = ("repeat", f"You already guessed {word}.")
+            return self.message
 
-        letter = raw.strip()
-        if len(letter) != 1 or letter.lower() not in _LETTERS:
-            return "invalid", "Enter a single letter from A to Z."
+        similarity = embeddings.similarity(word, self.target)
+        reference = self.beacon_similarity if not self.history else self.history[-1]["similarity"]
+        delta = similarity - reference
+        trend = _trend(delta)
+        entry = {
+            "number": len(self.history) + 1,
+            "word": word,
+            "similarity": similarity,
+            "temperature": self.temperature(similarity),
+            "delta": delta,
+            "trend": trend,
+        }
+        self.history.append(entry)
+        self.guesses_left -= 1
 
-        letter = letter.lower()
-        if letter in self.guessed:
-            return "repeat", f"You already guessed {letter}."
+        if word == self.target:
+            self._finish("won")
+            self.message = ("win", f"Correct. The hidden word is {self.target}.")
+            return self.message
+        if self.guesses_left == 0:
+            self._finish("lost")
+            self.message = ("loss", f"Out of guesses. The word was {self.target}.")
+            return self.message
+        label = TEMPERATURE_LABELS[entry["temperature"]]
+        self.message = (
+            "guess",
+            f"{word} · cosine {similarity:.3f} · {label} · {TREND_LABELS[trend]}",
+        )
+        return self.message
 
-        self.guessed.append(letter)
-        if letter in self.word:
-            if all(character in self.guessed for character in self.word):
-                self.status = "won"
-                return "win", "Congratulations, you won."
-            return "hit", f"{letter} is in the word."
+    def surrender(self):
+        if self.status != "playing":
+            self.message = ("over", "The game is over.")
+            return self.message
+        self._finish("surrendered")
+        self.message = ("surrender", f"You surrendered. The word was {self.target}.")
+        return self.message
 
-        self.attempts_left -= 1
-        if self.attempts_left == 0:
-            self.status = "lost"
-            return "loss", f"Game over. The word was {self.word}."
-        return "miss", f"{letter} is not in the word."
+    def _finish(self, status):
+        self.status = status
+        self.score = calculate_score(
+            status,
+            [item["similarity"] for item in self.history],
+            self.guesses_left,
+        )
+
+    def score_parts(self):
+        if self.status == "won":
+            bonus = self.guesses_left * GUESS_BONUS
+            return [("Exact match", WIN_BASE), ("Guesses remaining", bonus)]
+        if self.status == "lost":
+            best = self.best_guess()
+            return [
+                ("Closest cosine similarity", best["similarity"]),
+                ("Points", self.score),
+            ]
+        if self.status == "surrendered":
+            return [("Surrender", 0)]
+        return []
+
+    def to_score_record(self):
+        best = self.best_guess()
+        return {
+            "game_id": self.game_id,
+            "category": self.category,
+            "target": self.target,
+            "outcome": self.status,
+            "score": self.score,
+            "guesses_used": len(self.history),
+            "best_similarity": None if best is None else best["similarity"],
+            "best_word": None if best is None else best["word"],
+        }
