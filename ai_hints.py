@@ -24,6 +24,19 @@ def resolve_api_key(secrets, environment):
     )
 
 
+def api_key_source_status(secrets, environment):
+    """Report configured Groq key locations without exposing their values."""
+    groq_secrets = secrets.get("groq", {})
+    environment_key = environment.get("GROQ_API_KEY")
+    root_key = secrets.get("GROQ_API_KEY")
+    section_key = groq_secrets.get("api_key")
+    return {
+        "environment GROQ_API_KEY": bool(environment_key and environment_key.strip()),
+        "Streamlit GROQ_API_KEY": bool(root_key and root_key.strip()),
+        "Streamlit [groq].api_key": bool(section_key and section_key.strip()),
+    }
+
+
 def _normalized_hint(hint):
     return " ".join(re.findall(r"[a-z0-9]+", hint.casefold()))
 

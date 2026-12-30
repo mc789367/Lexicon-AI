@@ -4,7 +4,12 @@ from unittest.mock import patch
 
 import pytest
 
-from ai_hints import HintServiceError, generate_hint, resolve_api_key
+from ai_hints import (
+    HintServiceError,
+    api_key_source_status,
+    generate_hint,
+    resolve_api_key,
+)
 
 
 def _response(clue):
@@ -17,6 +22,19 @@ def test_api_key_supports_streamlit_root_and_section_secrets():
     assert resolve_api_key({"GROQ_API_KEY": "root-key"}, {}) == "root-key"
     assert resolve_api_key({"groq": {"api_key": "section-key"}}, {}) == "section-key"
     assert resolve_api_key({}, {"GROQ_API_KEY": "environment-key"}) == "environment-key"
+
+
+def test_api_key_status_reports_presence_without_revealing_values():
+    status = api_key_source_status(
+        {"GROQ_API_KEY": "root-key", "groq": {"api_key": ""}},
+        {"GROQ_API_KEY": ""},
+    )
+
+    assert status == {
+        "environment GROQ_API_KEY": False,
+        "Streamlit GROQ_API_KEY": True,
+        "Streamlit [groq].api_key": False,
+    }
 
 
 def test_hint_request_includes_game_context_and_progressive_difficulty():

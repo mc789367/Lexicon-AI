@@ -7,7 +7,12 @@ import streamlit as st
 from pymongo import MongoClient
 from pymongo.errors import PyMongoError
 
-from ai_hints import HintServiceError, generate_hint, resolve_api_key
+from ai_hints import (
+    HintServiceError,
+    api_key_source_status,
+    generate_hint,
+    resolve_api_key,
+)
 from auth import authenticate_user, register_user
 from categories import CATEGORIES, category_ids
 from embeddings import load_embeddings
@@ -233,24 +238,34 @@ def render_hint_panel(game):
         use_container_width=True,
         disabled=game.status != "playing" or game.hints_used >= MAX_HINTS,
     ):
-        try:
-            with st.spinner("Finding a clue..."):
-                clue = generate_hint(
-                    get_groq_api_key(),
-                    game.target,
-                    CATEGORIES[game.category]["name"],
-                    [entry["word"] for entry in game.history],
-                    [entry["text"] for entry in game.hints],
-                )
-                game.add_hint(clue)
-        except HintServiceError as error:
-            st.error(str(error))
-        except ValueError as error:
-            st.error(str(error))
+        api_key = get_groq_api_key()
+        if not api_key or not api_key.strip():
+            sources = api_key_source_status(st.secrets, os.environ)
+            status = " · ".join(
+                f"{name}: {'present' if present else 'missing'}"
+                for name, present in sources.items()
+            )
+            st.error("Groq API key is not available to this running app.")
+            st.caption(f"Key locations checked (presence only): {status}")
         else:
-            st.session_state["hints_used"] = game.hints_used
-            st.session_state["hint_history"] = list(game.hints)
-            st.rerun()
+            try:
+                with st.spinner("Finding a clue..."):
+                    clue = generate_hint(
+                        api_key,
+                        game.target,
+                        CATEGORIES[game.category]["name"],
+                        [entry["word"] for entry in game.history],
+                        [entry["text"] for entry in game.hints],
+                    )
+                    game.add_hint(clue)
+            except HintServiceError as error:
+                st.error(str(error))
+            except ValueError as error:
+                st.error(str(error))
+            else:
+                st.session_state["hints_used"] = game.hints_used
+                st.session_state["hint_history"] = list(game.hints)
+                st.rerun()
 
     for number, hint in enumerate(game.hints, start=1):
         clue = html.escape(hint["text"])
