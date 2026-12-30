@@ -6,10 +6,13 @@ import secrets
 from categories import CATEGORIES
 
 MAX_GUESSES = 20
+MAX_HINTS = 3
+HINT_PENALTY = 10
 WIN_BASE = 1000
 GUESS_BONUS = 40
 LOSS_SCALE = 400
 TREND_EPSILON = 0.01
+HINT_DIFFICULTIES = ("Difficult", "Medium", "Easy")
 
 TEMPERATURE_LABELS = {"cold": "Cold", "warm": "Warm", "hot": "Hot"}
 TREND_LABELS = {
@@ -25,10 +28,11 @@ def normalize_word(raw):
     return raw.strip().lower()
 
 
-def calculate_score(status, guess_similarities, guesses_left):
+def calculate_score(status, guess_similarities, guesses_left, hints_used=0):
     """Score a finished game.
 
-    A win is 1000 points plus 40 for each guess still unused.
+    A win is 1000 points plus 40 for each guess still unused, minus 10
+    points for each successfully generated hint.
     A loss scores 400 times the best player cosine, rounded, and never
     treats that cosine as a probability. Surrender scores 0.
     The starting beacon is not a guess and is not part of this score.
@@ -36,7 +40,7 @@ def calculate_score(status, guess_similarities, guesses_left):
     if status == "surrendered":
         return 0
     if status == "won":
-        return WIN_BASE + guesses_left * GUESS_BONUS
+        return WIN_BASE + guesses_left * GUESS_BONUS - hints_used * HINT_PENALTY
     if status == "lost":
         best = max(guess_similarities, default=0.0)
         return int(round(max(0.0, best) * LOSS_SCALE))
@@ -71,6 +75,7 @@ class Game:
         self.game_id = game_id or secrets.token_hex(8)
         self.guesses_left = MAX_GUESSES
         self.history = []
+        self.hints = []
         self.status = "playing"
         self.score = None
         self.saved = False
@@ -108,6 +113,26 @@ class Game:
         if not self.history:
             return None
         return max(self.history, key=lambda item: (item["similarity"], -item["number"]))
+
+    @property
+    def hints_used(self):
+        return len(self.hints)
+
+    @property
+    def hint_penalty(self):
+        return self.hints_used * HINT_PENALTY
+
+    def add_hint(self, clue):
+        if self.status != "playing":
+            raise ValueError("Hints are unavailable after the game ends.")
+        if self.hints_used >= MAX_HINTS:
+            raise ValueError("You have used all available hints.")
+        normalized = " ".join(clue.casefold().split())
+        if any(" ".join(item["text"].casefold().split()) == normalized for item in self.hints):
+            raise ValueError("The hint repeats an earlier clue.")
+        self.hints.append(
+            {"difficulty": HINT_DIFFICULTIES[self.hints_used], "text": clue}
+        )
 
     def ordered_history(self, view):
         if view == "chronological":
@@ -174,12 +199,19 @@ class Game:
             status,
             [item["similarity"] for item in self.history],
             self.guesses_left,
+            self.hints_used,
         )
 
     def score_parts(self):
         if self.status == "won":
             bonus = self.guesses_left * GUESS_BONUS
-            return [("Exact match", WIN_BASE), ("Guesses remaining", bonus)]
+            parts = [
+                ("Exact match", WIN_BASE),
+                ("Guesses remaining", bonus),
+            ]
+            if self.hint_penalty:
+                parts.append(("AI hint penalty", -self.hint_penalty))
+            return parts
         if self.status == "lost":
             best = self.best_guess()
             return [

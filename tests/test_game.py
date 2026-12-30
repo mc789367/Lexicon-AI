@@ -153,6 +153,37 @@ def test_surrender_scores_zero_and_reveals_target(embeddings):
     assert game.guess("target", embeddings)[0] == "over"
 
 
+def test_hints_progressively_deduct_from_win_and_stop_at_three(embeddings):
+    game = new_game(embeddings)
+    game.add_hint("A broad clue.")
+    game.add_hint("A clearer clue.")
+    game.add_hint("A direct clue.")
+
+    assert [hint["difficulty"] for hint in game.hints] == [
+        "Difficult",
+        "Medium",
+        "Easy",
+    ]
+    assert game.hints_used == 3
+    assert game.hint_penalty == 30
+    with pytest.raises(ValueError, match="all available hints"):
+        game.add_hint("One more clue.")
+
+    game.guess("target", embeddings)
+
+    assert game.score == 1000 + (MAX_GUESSES - 1) * 40 - 30
+    assert game.score_parts()[-1] == ("AI hint penalty", -30)
+    assert game.to_score_record()["score"] == game.score
+
+
+def test_hints_cannot_be_added_after_game_ends(embeddings):
+    game = new_game(embeddings)
+    game.surrender()
+
+    with pytest.raises(ValueError, match="after the game ends"):
+        game.add_hint("A clue.")
+
+
 def test_guess_history_can_be_sorted_and_best_guess_is_highest_similarity(
     embeddings,
 ):

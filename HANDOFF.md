@@ -24,6 +24,18 @@ database = "language_learning"
 
 Never commit connection strings, credentials, or the secrets file.
 
+For AI hints, add a Groq API key to the same local secrets file:
+
+```toml
+[groq]
+api_key = "your-groq-api-key"
+```
+
+Alternatively, set `GROQ_API_KEY` in the environment. The app makes no
+automatic network request for hints; a logged-in player must select **Get AI
+hint**. Up to three progressive hints are available per game, and each
+successfully generated hint reduces the winning score by 10 points.
+
 ## Embeddings
 
 The app loads the filtered, 50-dimensional GloVe asset from
@@ -42,11 +54,12 @@ target is missing from the source vocabulary.
 
 ## Project layout
 
-- `app.py` — Streamlit authentication, category picker, game dashboard, and results
+- `app.py` — Streamlit authentication, category picker, game dashboard, hints, and results
+- `ai_hints.py` — Groq hint prompts, API calls, and response validation
 - `auth.py` — registration and password hashing/verification
 - `categories.py` — curated category metadata and target vocabulary
 - `embeddings.py` — local vector loading, cosine similarity, beacon selection, and thresholds
-- `game.py` — game state, guess validation, feedback, and score calculation
+- `game.py` — game state, guess validation, hints, feedback, and score calculation
 - `scores.py` — MongoDB persistence and retrieval for player results
 - `tests/` — focused authentication, game rules, and app-gate checks
 

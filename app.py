@@ -1,13 +1,17 @@
 """Streamlit interface for the authenticated Vector Voyager game."""
 
+import html
+import os
+
 import streamlit as st
 from pymongo import MongoClient
 from pymongo.errors import PyMongoError
 
+from ai_hints import HintServiceError, generate_hint
 from auth import authenticate_user, register_user
 from categories import CATEGORIES, category_ids
 from embeddings import load_embeddings
-from game import Game
+from game import MAX_HINTS, Game
 from scores import best_score, recent_scores, record_score
 
 st.set_page_config(
@@ -90,6 +94,14 @@ st.markdown(
         padding: 24px;
         margin: 18px 0;
     }
+    .hint-card {
+        background: #151D30;
+        border: 1px solid #293650;
+        border-radius: 14px;
+        padding: 14px 16px;
+        margin: 10px 0;
+        color: #E5EDF8;
+    }
     div.stButton > button[kind="primary"] {
         background: linear-gradient(100deg, #0891B2, #6D48CC);
         border: 0;
@@ -123,6 +135,11 @@ def get_collections():
 @st.cache_resource
 def get_embeddings():
     return load_embeddings()
+
+
+def get_groq_api_key():
+    groq_secrets = st.secrets.get("groq", {})
+    return os.environ.get("GROQ_API_KEY") or groq_secrets.get("api_key")
 
 
 def render_authentication():
@@ -200,6 +217,51 @@ def render_recent_scores(scores, username):
 def start_game(category, embeddings):
     st.session_state["game"] = Game.new(category, embeddings)
     st.session_state["selected_category"] = category
+    st.session_state["hints_used"] = 0
+    st.session_state["hint_history"] = []
+
+
+def render_hint_panel(game):
+    st.markdown('<p class="eyebrow">AI HINT ASSISTANT</p>', unsafe_allow_html=True)
+    st.subheader("Need a nudge?")
+    count_column, penalty_column = st.columns(2)
+    count_column.metric("Hints remaining", f"{MAX_HINTS - game.hints_used} / {MAX_HINTS}")
+    penalty_column.metric("Win score penalty", f"-{game.hint_penalty} pts")
+
+    if st.button(
+        "Get AI hint",
+        key="get-ai-hint",
+        use_container_width=True,
+        disabled=game.status != "playing" or game.hints_used >= MAX_HINTS,
+    ):
+        try:
+            with st.spinner("Finding a clue..."):
+                clue = generate_hint(
+                    get_groq_api_key(),
+                    game.target,
+                    CATEGORIES[game.category]["name"],
+                    [entry["word"] for entry in game.history],
+                    [entry["text"] for entry in game.hints],
+                )
+                game.add_hint(clue)
+        except HintServiceError as error:
+            st.error(str(error))
+        except ValueError as error:
+            st.error(str(error))
+        else:
+            st.session_state["hints_used"] = game.hints_used
+            st.session_state["hint_history"] = list(game.hints)
+            st.rerun()
+
+    for number, hint in enumerate(game.hints, start=1):
+        clue = html.escape(hint["text"])
+        difficulty = html.escape(hint["difficulty"])
+        st.markdown(
+            '<div class="hint-card">'
+            f'<div class="eyebrow">HINT {number} · {difficulty.upper()}</div>'
+            f'<p>{clue}</p></div>',
+            unsafe_allow_html=True,
+        )
 
 
 def save_finished_game(game, scores, username):
@@ -259,6 +321,8 @@ def temperature_badge(temperature):
 
 
 def render_game(game, embeddings, scores, username):
+    st.session_state["hints_used"] = game.hints_used
+    st.session_state["hint_history"] = list(game.hints)
     st.markdown('<p class="eyebrow">ACTIVE VOYAGE</p>', unsafe_allow_html=True)
     category_name = CATEGORIES[game.category]["name"]
     header, action = st.columns([5, 1])
@@ -267,6 +331,8 @@ def render_game(game, embeddings, scores, username):
     with action:
         if st.button("New game", use_container_width=True):
             st.session_state.pop("game", None)
+            st.session_state["hints_used"] = 0
+            st.session_state["hint_history"] = []
             st.rerun()
 
     st.markdown(
@@ -309,25 +375,29 @@ def render_game(game, embeddings, scores, username):
             unsafe_allow_html=True,
         )
 
-    if game.status == "playing":
-        with st.form("guess", clear_on_submit=True):
-            word = st.text_input("Enter one English word", placeholder="e.g. glacier")
-            submitted = st.form_submit_button("Guess  →", type="primary")
-        if submitted:
-            kind, message = game.guess(word, embeddings)
-            if kind in ("invalid", "unsupported", "repeat", "over"):
+    guess_column, hint_column = st.columns([1.2, 1])
+    with guess_column:
+        if game.status == "playing":
+            with st.form("guess", clear_on_submit=True):
+                word = st.text_input("Enter one English word", placeholder="e.g. glacier")
+                submitted = st.form_submit_button("Guess  →", type="primary")
+            if submitted:
+                kind, message = game.guess(word, embeddings)
+                if kind in ("invalid", "unsupported", "repeat", "over"):
+                    st.warning(message)
+                elif kind == "win":
+                    st.success(message)
+                elif kind == "loss":
+                    st.error(message)
+                else:
+                    st.info(message)
+                st.rerun()
+            if st.button("Give up", key="give-up"):
+                kind, message = game.surrender()
                 st.warning(message)
-            elif kind == "win":
-                st.success(message)
-            elif kind == "loss":
-                st.error(message)
-            else:
-                st.info(message)
-            st.rerun()
-        if st.button("Give up", key="give-up"):
-            kind, message = game.surrender()
-            st.warning(message)
-            st.rerun()
+                st.rerun()
+    with hint_column:
+        render_hint_panel(game)
 
     if game.status != "playing":
         save_finished_game(game, scores, username)
@@ -396,7 +466,7 @@ if "username" not in st.session_state:
 username = st.session_state["username"]
 st.sidebar.markdown(f"**Voyager** · {username}")
 if st.sidebar.button("Log out"):
-    for key in ("username", "game", "feedback"):
+    for key in ("username", "game", "feedback", "hints_used", "hint_history"):
         st.session_state.pop(key, None)
     st.rerun()
 
