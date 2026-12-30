@@ -7,7 +7,7 @@ from urllib.request import Request, urlopen
 
 HINT_DIFFICULTIES = ("Difficult", "Medium", "Easy")
 _ENDPOINT = "https://api.groq.com/openai/v1/chat/completions"
-_MODEL = "llama-3.3-70b-versatile"
+_MODEL = "openai/gpt-oss-120b"
 
 
 class HintServiceError(ValueError):

@@ -51,6 +51,7 @@ def test_hint_request_includes_game_context_and_progressive_difficulty():
     request = call.call_args.args[0]
     body = json.loads(request.data)
     prompt_context = json.loads(body["messages"][1]["content"])
+    assert body["model"] == "openai/gpt-oss-120b"
     assert prompt_context == {
         "target_word": "glacier",
         "category": "Nature",
