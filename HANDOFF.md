@@ -27,8 +27,7 @@ Never commit connection strings, credentials, or the secrets file.
 For AI hints, add a Groq API key to the same local secrets file:
 
 ```toml
-[groq]
-api_key = "your-groq-api-key"
+GROQ_API_KEY = "your-groq-api-key"
 ```
 
 Alternatively, set `GROQ_API_KEY` in the environment. The app makes no

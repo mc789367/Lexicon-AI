@@ -14,6 +14,16 @@ class HintServiceError(ValueError):
     """Raised when a safe, usable hint cannot be generated."""
 
 
+def resolve_api_key(secrets, environment):
+    """Read the Groq key from the environment or supported Streamlit secrets."""
+    groq_secrets = secrets.get("groq", {})
+    return (
+        environment.get("GROQ_API_KEY")
+        or secrets.get("GROQ_API_KEY")
+        or groq_secrets.get("api_key")
+    )
+
+
 def _normalized_hint(hint):
     return " ".join(re.findall(r"[a-z0-9]+", hint.casefold()))
 

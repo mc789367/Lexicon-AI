@@ -7,7 +7,7 @@ import streamlit as st
 from pymongo import MongoClient
 from pymongo.errors import PyMongoError
 
-from ai_hints import HintServiceError, generate_hint
+from ai_hints import HintServiceError, generate_hint, resolve_api_key
 from auth import authenticate_user, register_user
 from categories import CATEGORIES, category_ids
 from embeddings import load_embeddings
@@ -138,8 +138,7 @@ def get_embeddings():
 
 
 def get_groq_api_key():
-    groq_secrets = st.secrets.get("groq", {})
-    return os.environ.get("GROQ_API_KEY") or groq_secrets.get("api_key")
+    return resolve_api_key(st.secrets, os.environ)
 
 
 def render_authentication():

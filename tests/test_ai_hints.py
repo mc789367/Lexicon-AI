@@ -4,13 +4,19 @@ from unittest.mock import patch
 
 import pytest
 
-from ai_hints import HintServiceError, generate_hint
+from ai_hints import HintServiceError, generate_hint, resolve_api_key
 
 
 def _response(clue):
     return io.BytesIO(
         json.dumps({"choices": [{"message": {"content": clue}}]}).encode("utf-8")
     )
+
+
+def test_api_key_supports_streamlit_root_and_section_secrets():
+    assert resolve_api_key({"GROQ_API_KEY": "root-key"}, {}) == "root-key"
+    assert resolve_api_key({"groq": {"api_key": "section-key"}}, {}) == "section-key"
+    assert resolve_api_key({}, {"GROQ_API_KEY": "environment-key"}) == "environment-key"
 
 
 def test_hint_request_includes_game_context_and_progressive_difficulty():
