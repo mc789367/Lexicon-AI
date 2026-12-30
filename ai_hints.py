@@ -62,10 +62,13 @@ def _http_error_detail(error, target_word):
     try:
         payload = json.loads(error.read().decode("utf-8"))
     except (json.JSONDecodeError, UnicodeDecodeError):
-        return ""
+        payload = None
+    if not isinstance(payload, dict):
+        return _http_error_fallback(error)
+
     details = payload.get("error")
     if not isinstance(details, dict):
-        return ""
+        return _http_error_fallback(error)
 
     parts = []
     code = details.get("code")
@@ -86,8 +89,17 @@ def _http_error_detail(error, target_word):
         if message:
             parts.append(message)
     if not parts:
-        return ""
+        return _http_error_fallback(error)
     return ": " + " — ".join(parts)
+
+
+def _http_error_fallback(error):
+    if error.code == 403:
+        return (
+            f": access denied for model {_MODEL}. Check that the Groq key and "
+            "account are allowed to use this model."
+        )
+    return ""
 
 
 def generate_hint(

@@ -129,3 +129,21 @@ def test_groq_http_error_includes_safe_provider_details():
     assert "model_access_denied" in message
     assert "[hidden word]" in message
     assert "gsk_secretvalue" not in message
+
+
+def test_groq_403_without_json_details_names_model_and_access_check():
+    error = HTTPError(
+        "https://api.groq.com",
+        403,
+        "Forbidden",
+        {},
+        io.BytesIO(b"Forbidden"),
+    )
+
+    with patch("ai_hints.urlopen", side_effect=error):
+        with pytest.raises(HintServiceError) as raised:
+            generate_hint("test-key", "glacier", "Nature", [], [])
+
+    assert "HTTP 403" in str(raised.value)
+    assert "openai/gpt-oss-120b" in str(raised.value)
+    assert "allowed to use this model" in str(raised.value)
