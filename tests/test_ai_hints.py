@@ -1,5 +1,6 @@
 import io
 import json
+from urllib.error import HTTPError
 from unittest.mock import patch
 
 import pytest
@@ -97,3 +98,34 @@ def test_missing_api_key_returns_configuration_error():
             generate_hint("", "glacier", "Nature", [], [])
 
     call.assert_not_called()
+
+
+def test_groq_http_error_includes_safe_provider_details():
+    response_body = json.dumps(
+        {
+            "error": {
+                "code": "model_access_denied",
+                "message": (
+                    "Access denied for Glacier. Token gsk_secretvalue cannot "
+                    "use this model."
+                ),
+            }
+        }
+    ).encode("utf-8")
+    error = HTTPError(
+        "https://api.groq.com",
+        403,
+        "Forbidden",
+        {},
+        io.BytesIO(response_body),
+    )
+
+    with patch("ai_hints.urlopen", side_effect=error):
+        with pytest.raises(HintServiceError) as raised:
+            generate_hint("test-key", "glacier", "Nature", [], [])
+
+    message = str(raised.value)
+    assert "HTTP 403" in message
+    assert "model_access_denied" in message
+    assert "[hidden word]" in message
+    assert "gsk_secretvalue" not in message

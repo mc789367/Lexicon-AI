@@ -58,6 +58,38 @@ def _validate_hint(clue, target_word, previous_hints):
     return clue
 
 
+def _http_error_detail(error, target_word):
+    try:
+        payload = json.loads(error.read().decode("utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return ""
+    details = payload.get("error")
+    if not isinstance(details, dict):
+        return ""
+
+    parts = []
+    code = details.get("code")
+    if isinstance(code, str) and re.fullmatch(r"[a-zA-Z0-9_.-]+", code):
+        parts.append(code)
+
+    message = details.get("message")
+    if isinstance(message, str):
+        message = re.sub(
+            r"(?i)bearer\s+[^\s,;]+", "Bearer [redacted]", message
+        )
+        message = re.sub(r"\bgsk_[a-zA-Z0-9_-]+\b", "[redacted API key]", message)
+        if target_word:
+            message = re.sub(
+                re.escape(target_word), "[hidden word]", message, flags=re.IGNORECASE
+            )
+        message = " ".join(message.split())[:240]
+        if message:
+            parts.append(message)
+    if not parts:
+        return ""
+    return ": " + " — ".join(parts)
+
+
 def generate_hint(
     api_key,
     target_word,
@@ -118,7 +150,8 @@ def generate_hint(
             result = json.loads(response.read().decode("utf-8"))
     except HTTPError as error:
         raise HintServiceError(
-            f"Groq could not generate a hint (HTTP {error.code})."
+            f"Groq could not generate a hint (HTTP {error.code})"
+            f"{_http_error_detail(error, target_word)}."
         ) from error
     except (URLError, TimeoutError) as error:
         raise HintServiceError("Could not connect to Groq. Please try again.") from error
